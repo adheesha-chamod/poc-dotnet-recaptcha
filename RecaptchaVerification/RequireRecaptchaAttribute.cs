@@ -33,6 +33,9 @@ internal sealed class RecaptchaFilter(
     ProblemDetailsFactory problemDetailsFactory,
     ILogger<RecaptchaFilter> logger) : IAsyncActionFilter
 {
+    internal const int MaxTokenLength = 8192;
+    private const int MaxUserAgentLength = 512;
+
     public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
     {
         var httpContext = context.HttpContext;
@@ -59,11 +62,19 @@ internal sealed class RecaptchaFilter(
             return RecaptchaPolicy.Evaluate(action, settings, assessment: null);
         }
 
+        // Real tokens are a few thousand characters. A much longer one can't be genuine,
+        // so don't spend an assessment or send it to Google.
+        if (token.Length > MaxTokenLength)
+        {
+            return RecaptchaPolicy.NotAssessed(action, settings);
+        }
+
+        var userAgent = httpContext.Request.Headers.UserAgent.ToString();
         var request = new RecaptchaRequest(
             token,
             action,
             httpContext.Connection.RemoteIpAddress?.ToString(),
-            NullIfEmpty(httpContext.Request.Headers.UserAgent.ToString()),
+            NullIfEmpty(userAgent.Length > MaxUserAgentLength ? userAgent[..MaxUserAgentLength] : userAgent),
             string.IsNullOrEmpty(settings.Ja4HeaderName)
                 ? null
                 : NullIfEmpty(httpContext.Request.Headers[settings.Ja4HeaderName].ToString()));
@@ -72,6 +83,12 @@ internal sealed class RecaptchaFilter(
         {
             var assessment = await client.CreateAssessmentAsync(request, httpContext.RequestAborted);
             return RecaptchaPolicy.Evaluate(action, settings, assessment);
+        }
+        catch (RecaptchaRequestRejectedException ex)
+        {
+            // Also what a wrong API key or project ID looks like, so check the log if this is frequent.
+            logger.LogWarning(ex, "reCAPTCHA rejected the assessment request for action {Action}", action);
+            return RecaptchaPolicy.NotAssessed(action, settings);
         }
         catch (RecaptchaUnavailableException ex)
         {

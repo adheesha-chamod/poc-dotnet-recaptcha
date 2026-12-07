@@ -106,6 +106,17 @@ public class RecaptchaPolicyTests
     }
 
     [Theory]
+    [InlineData("search", RecaptchaDecision.Flag)]
+    [InlineData("lookup", RecaptchaDecision.Reject)]
+    public void Token_that_could_not_be_assessed_counts_as_the_lowest_score(string action, RecaptchaDecision decision)
+    {
+        var result = RecaptchaPolicy.NotAssessed(action, Options());
+
+        Assert.Equal(RecaptchaOutcome.NotAssessed, result.Outcome);
+        Assert.Equal(decision, result.Decision);
+    }
+
+    [Theory]
     [InlineData("search", RecaptchaDecision.Allow, false)]
     [InlineData("lookup", RecaptchaDecision.FailClosed, true)]
     public void Unavailable_follows_fail_open_setting(string action, RecaptchaDecision decision, bool blocked)

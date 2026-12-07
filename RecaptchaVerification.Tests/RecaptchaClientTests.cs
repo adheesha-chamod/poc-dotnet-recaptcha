@@ -93,11 +93,11 @@ public sealed class RecaptchaClientTests : IDisposable
     }
 
     [Theory]
+    [InlineData(408)]
     [InlineData(429)]
     [InlineData(500)]
     [InlineData(503)]
-    [InlineData(403)]
-    public async Task Error_status_means_unavailable(int statusCode)
+    public async Task Server_error_timeout_or_quota_status_means_unavailable(int statusCode)
     {
         google.Error("token", statusCode);
 
@@ -105,6 +105,20 @@ public sealed class RecaptchaClientTests : IDisposable
             () => CreateClient().CreateAssessmentAsync(Request("token"), TestContext.Current.CancellationToken));
 
         Assert.Contains(statusCode.ToString(), error.Message);
+    }
+
+    [Theory]
+    [InlineData(400)]
+    [InlineData(403)]
+    [InlineData(404)]
+    public async Task Other_client_error_status_means_the_request_was_rejected(int statusCode)
+    {
+        google.Error("token", statusCode);
+
+        var error = await Assert.ThrowsAsync<RecaptchaRequestRejectedException>(
+            () => CreateClient().CreateAssessmentAsync(Request("token"), TestContext.Current.CancellationToken));
+
+        Assert.Equal(statusCode, error.StatusCode);
     }
 
     [Fact]

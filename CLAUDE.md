@@ -50,7 +50,8 @@ Everything is in the `Recaptcha` section, bound to `RecaptchaOptions` and valida
 ## Rules the code relies on
 
 - An invalid token, a token made for a different action, or a token from a hostname that isn't allowed is always rejected in `Enforce` mode, whatever the action's policy.
-- A missing token counts as the lowest score. In `Monitor` mode nothing is blocked or flagged.
+- A missing token counts as the lowest score. So does a token the client controls that can't be assessed: one over 8,192 characters, or one Google answers with HTTP 4xx other than 408 or 429. Only timeouts, 5xx, 408 and 429 count as "Google unavailable" and take the action's `FailOpen` path. That way a crafted token never gets better treatment than no token.
+- In `Monitor` mode nothing is blocked or flagged.
 - Responses and logs never include the token, the API key, or the reason a request was rejected.
 - Keep the client name out of code, comments and docs. Use the airline domain in generic terms.
 

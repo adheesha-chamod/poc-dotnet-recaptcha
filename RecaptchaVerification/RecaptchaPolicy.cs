@@ -32,6 +32,17 @@ public static class RecaptchaPolicy
                 action, RecaptchaOutcome.Passed, RecaptchaDecision.Allow, enforced, score, assessment.Reasons);
     }
 
+    /// <summary>
+    /// The token could not be assessed for a reason the client controls: Google rejected the request,
+    /// or the token was too long to send. Treated like a missing token, so it never beats sending none.
+    /// </summary>
+    public static RecaptchaResult NotAssessed(string action, RecaptchaOptions options)
+    {
+        var policy = GetPolicy(action, options);
+        return new RecaptchaResult(
+            action, RecaptchaOutcome.NotAssessed, LowScoreDecision(policy), options.Mode == RecaptchaMode.Enforce, null, []);
+    }
+
     public static RecaptchaResult Unavailable(string action, RecaptchaOptions options)
     {
         var policy = GetPolicy(action, options);
@@ -87,6 +98,7 @@ public enum RecaptchaOutcome
     InvalidToken,
     ActionMismatch,
     HostnameMismatch,
+    NotAssessed,
     Unavailable,
 }
 

@@ -17,6 +17,7 @@ public sealed class RecaptchaClient(HttpClient httpClient, IOptions<RecaptchaOpt
     };
 
     /// <exception cref="RecaptchaUnavailableException">Google could not be reached or did not return a usable answer.</exception>
+    /// <exception cref="RecaptchaRequestRejectedException">Google refused the request itself, for example a malformed token.</exception>
     public async Task<RecaptchaAssessment> CreateAssessmentAsync(RecaptchaRequest request, CancellationToken cancellationToken)
     {
         var settings = options.Value;
@@ -54,7 +55,16 @@ public sealed class RecaptchaClient(HttpClient httpClient, IOptions<RecaptchaOpt
         {
             if (!response.IsSuccessStatusCode)
             {
-                throw new RecaptchaUnavailableException($"reCAPTCHA returned HTTP {(int)response.StatusCode}.");
+                var status = (int)response.StatusCode;
+
+                // Only these mean Google is down or overloaded. Any other 4xx is about our request:
+                // a token the client crafted, or a configuration error.
+                if (status is >= 500 or 408 or 429)
+                {
+                    throw new RecaptchaUnavailableException($"reCAPTCHA returned HTTP {status}.");
+                }
+
+                throw new RecaptchaRequestRejectedException(status);
             }
 
             AssessmentResponse? assessment;
@@ -125,4 +135,14 @@ public sealed class RecaptchaUnavailableException : Exception
         : base(message, innerException)
     {
     }
+}
+
+/// <summary>
+/// Google answered with a client error (HTTP 4xx other than 408 and 429). The client can cause this
+/// with a crafted token, so it must not be treated as an outage.
+/// </summary>
+public sealed class RecaptchaRequestRejectedException(int statusCode)
+    : Exception($"reCAPTCHA rejected the request with HTTP {statusCode}.")
+{
+    public int StatusCode { get; } = statusCode;
 }

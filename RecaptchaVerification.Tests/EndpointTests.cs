@@ -227,6 +227,37 @@ public sealed class EndpointTests : IDisposable
     }
 
     [Fact]
+    public async Task Draft_booking_with_a_token_google_rejects_gets_the_shorter_hold_not_a_pass()
+    {
+        google.Error("crafted", 400);
+
+        var response = await CreateClient().SendAsync(CreateDraft("crafted"), Cancel);
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        AssertHold(await response.Content.ReadFromJsonAsync<DraftBooking>(Cancel), DraftBookingsController.FlaggedHold);
+    }
+
+    [Fact]
+    public async Task Lookup_with_a_token_google_rejects_is_refused_not_failed_closed()
+    {
+        google.Error("crafted", 400);
+
+        var response = await CreateClient().SendAsync(Lookup("crafted"), Cancel);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Oversized_token_is_not_sent_to_google_and_gets_the_shorter_hold()
+    {
+        var response = await CreateClient().SendAsync(CreateDraft(new string('a', 10_000)), Cancel);
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        AssertHold(await response.Content.ReadFromJsonAsync<DraftBooking>(Cancel), DraftBookingsController.FlaggedHold);
+        Assert.Empty(google.Server.LogEntries);
+    }
+
+    [Fact]
     public async Task Lookup_with_a_low_score_goes_through_in_monitor_mode()
     {
         google.Assessment("low", 0.1, "retrieve_booking");

@@ -13,7 +13,7 @@ We tested whether Google reCAPTCHA, checked on our own API, can stop bots on the
 
 The PoC checks every protected request with Google and decides for each action what to do with a suspicious request. Customers keep moving even when the check itself fails.
 
-It was tested against Google's live service with three different keys, and 54 automated tests cover the rules and failure cases. We recommend adopting it. Start in monitor-only mode, then turn on blocking one action at a time once real data shows where the limits should be.
+It was tested against Google's live service with three different keys, and 62 automated tests cover the rules and failure cases. We recommend adopting it. Start in monitor-only mode, then turn on blocking one action at a time once real data shows where the limits should be.
 
 ## 1. Objective
 
@@ -110,6 +110,7 @@ The results against these criteria are in section 7.
 
 - A fake token, a token made for a different action, or a token from another website is always refused, whatever the score.
 - A request with no token counts as the lowest score instead of being rejected outright. A browser extension that blocks Google's script therefore can't stop a booking.
+- A token that Google refuses to assess, or one that is far too long, also counts as the lowest score. Only a real outage, meaning Google is too slow, failing or over quota, uses the "Google unreachable" rule. A bot therefore gains nothing by sending a crafted token instead of none.
 - A refused request is never told why, so bots can't learn which check they failed.
 - There are two modes:
     - **Monitor** checks and logs everything, but blocks and flags nothing.
@@ -146,9 +147,9 @@ The API ran on a developer machine. The test page ran in a browser and sent real
 
 ### Automated tests
 
-All 54 tests pass. They cover:
+All 62 tests pass. They cover:
 - every policy outcome
-- fake tokens, tokens made for another action or website, and missing tokens
+- fake tokens, tokens made for another action or website, missing tokens, and crafted tokens that Google refuses or that are too long
 - Google being slow, returning errors, refusing over quota, or sending a broken answer
 - monitor mode
 - the settings checks at startup
@@ -164,7 +165,7 @@ All 54 tests pass. They cover:
 | 4 | No blocking when the script or Google fails, except on lookup | Met | Live test without a token. Automated tests for Google errors, timeouts and over-quota refusals. |
 | 5 | No secrets in code, repository, responses or logs | Met | Secrets stored outside the repository. The API key is sent in a header. Responses and logs show no token or key. |
 | 6 | Works locally against Google's live service | Met | Live test above |
-| 7 | Automated tests for rules and failures | Met | 54 of 54 tests pass |
+| 7 | Automated tests for rules and failures | Met | 62 of 62 tests pass |
 
 ## 8. Limitations and risks
 
