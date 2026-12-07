@@ -17,8 +17,11 @@ What reCAPTCHA is, how it works, and how to use it on an airline website without
 - [10. Failure modes](#10-failure-modes)
 - [11. Pros and cons](#11-pros-and-cons)
 - [12. What reCAPTCHA does not replace](#12-what-recaptcha-does-not-replace)
-- [13. Rolling it out](#13-rolling-it-out)
-- [14. Checklist](#14-checklist)
+- [13. Where verification lives](#13-where-verification-lives)
+- [14. Page security: CSP and payment pages](#14-page-security-csp-and-payment-pages)
+- [15. Testing and environments](#15-testing-and-environments)
+- [16. Rolling it out](#16-rolling-it-out)
+- [17. Checklist](#17-checklist)
 - [Sources](#sources)
 
 ## Words used
@@ -144,6 +147,17 @@ Whatever the method, the server should check, in this order:
 
 The first three are hard rules: failing them means the request did not come from the airline's page in the normal way. Only the score is a judgement call.
 
+### What to send with the token
+
+For CreateAssessment, Google recommends sending more than the token and site key: "To improve detection, we recommend that you pass the following additional values": `userAgent`, `userIpAddress`, `ja4` and `ja3`.
+
+- **The customer's IP, not the server's.** The airline's server calls Google, so its own address means nothing. Google says that behind a proxy "the IP address is available in the `X-Forwarded-For` request header".
+- **Trust forwarded headers only from your own proxies.** Anyone can send an `X-Forwarded-For` header. Web frameworks such as ASP.NET Core read it only from listed proxy addresses or networks; Microsoft warns that otherwise "IP spoofing attacks are possible".
+- **CDN headers.** A CDN can pass the viewer's address and TLS fingerprints to the server. Amazon CloudFront, for example, can add `CloudFront-Viewer-Address` (IP and port), `CloudFront-Viewer-JA3-Fingerprint` and `CloudFront-Viewer-JA4-Fingerprint`, but only when an origin request policy asks for them, and the fingerprints only for HTTPS.
+- **User agent:** the browser's `User-Agent` header, passed through unchanged.
+
+Google's docs do not say how much accuracy is lost when these values are missing.
+
 ### Pricing and tiers
 
 | Tier | Price | Billing | After 10,000 a month |
@@ -189,13 +203,14 @@ Pages that only show content (fare calendars, destination pages) are better prot
 
 ## 8. Never blocking real customers
 
-A booking takes many steps and can take a long time. A wrong block at "Pay" loses the sale. Five rules keep customers moving:
+A booking takes many steps and can take a long time. A wrong block at "Pay" loses the sale. Six rules keep customers moving:
 
-1. **Bands, not yes or no.** For each action: score at or above the threshold, allow; below, apply that action's softer response from section 7. Reject outright only when a hard rule fails (invalid token, wrong action, wrong hostname) or for the few high-risk actions where a step-up exists.
+1. **Bands, not yes or no.** For each action: score at or above the threshold, allow; below, apply that action's softer response from section 7. Reject outright only when a hard rule fails (a token Google calls invalid, wrong action, wrong hostname) or for the few high-risk actions where a step-up exists.
 2. **Soft responses first.** A shorter seat hold, a lower rate limit, a one-time code or a flag for review all slow bots down without stopping a real traveller.
 3. **A fresh token per click, and per retry.** A retry that reuses a token fails as a duplicate. The page should always fetch a new token before sending a request again.
 4. **Generic messages.** The customer never sees "bot detected" or the score. Failures look like a normal "please try again".
 5. **Decide what happens when Google is unreachable**, per action (section 10).
+6. **Do not let a blocked script freeze the page.** Ad blockers, company firewalls or blocked Google domains can stop the script from loading, and the button then waits forever. Give the token call a short time limit in the page; if no token comes, send the request without one. The server treats a missing token like the lowest score and applies that action's low-score response. That keeps real customers moving, and a bot gains nothing by leaving the token out. Google's docs do not cover script failures; this rule is common practice, not Google guidance.
 
 ## 9. Guests, long journeys and mobile apps
 
@@ -225,6 +240,8 @@ Each protected click gets its own token, so a customer who spends 15 minutes on 
 | Token older than 2 minutes | Same as reused | Fetch tokens at the click, never at page load. |
 | Retrying the verify call | The token was already used by the first call | Do not retry verification; time out and apply the failure rule. |
 | Wrong action or hostname | A token from another page or site | Always reject. |
+| Script blocked or slow in the browser | No token reaches the server | Treat as the lowest score; apply the action's low-score response (section 8, rule 6). |
+| `www.google.com` not reachable for some customers | The script never loads | Google allows `www.recaptcha.net` instead, for example `https://www.recaptcha.net/recaptcha/enterprise.js?render=<SITE_KEY>`; change every other `www.google.com/recaptcha/` address the same way. |
 
 ## 11. Pros and cons
 
@@ -262,7 +279,61 @@ reCAPTCHA is one layer. Airline bot defence works in layers:
 
 The strongest fix for seat holding is a business rule, not a CAPTCHA: if a booking holds no seats until money is reserved, holding seats is no longer free.
 
-## 13. Rolling it out
+## 13. Where verification lives
+
+In a platform with an API gateway and several services, decide once where tokens are checked. Two common designs:
+
+| Design | How it works | Watch out for |
+|---|---|---|
+| At the edge (gateway or backend-for-frontend) | Checks the token once and passes the result to the service in an internal header. | The edge must remove any copy of that header arriving from outside, or a bot can send its own "score". The edge must also know each route's action name. |
+| In each protected service, through one shared library | Each service checks tokens for its own actions with the same code and settings. | Only one service may verify a given token: a second check fails as a duplicate. |
+
+Either way:
+
+- **One token, one check.** A token verified in one place cannot be verified again elsewhere.
+- **One copy of the rules.** Thresholds and responses per action live in one place, not in each team's code.
+- **Only check protected actions.** Each verification counts against the quota.
+
+This is a design choice, not Google guidance.
+
+## 14. Page security: CSP and payment pages
+
+### Content Security Policy
+
+Sites with a strict Content Security Policy (CSP) must allow reCAPTCHA, or the browser blocks it. Google recommends the nonce-based CSP3 approach: put the page's nonce on the `enterprise.js` script tag, "and we'll handle the rest"; it also works with `'strict-dynamic'`. Where a nonce is not possible, Google lists these sources:
+
+| Directive | Sources |
+|---|---|
+| `script-src` | `https://www.google.com/recaptcha/`, `https://www.gstatic.com/recaptcha/` |
+| `frame-src` | `https://www.google.com/recaptcha/`, `https://recaptcha.google.com/recaptcha/` |
+| `connect-src` | `https://www.google.com/recaptcha/` |
+
+A site that uses `www.recaptcha.net` (section 10) needs that domain in the same directives. Google's FAQ only says to change every `www.google.com/recaptcha/` address, so this is an inference.
+
+### Payment pages and PCI DSS
+
+Airlines usually let the payment provider collect card details, in an iframe or on the provider's page, to keep the simplest PCI DSS questionnaire (SAQ A). What the PCI Security Standards Council says:
+
+- **Inside the card iframe:** everything in the same iframe as the card fields is part of the payment page and must come only from the PCI DSS validated provider (FAQ 1438). The airline's reCAPTCHA script does not belong there.
+- **On the airline's page around the iframe:** elements unrelated to capturing card data are not part of the payment page (FAQ 1438). But SAQ A now asks the merchant to confirm that its site "is not susceptible to attacks from scripts" that could affect its e-commerce systems, for example with techniques such as PCI DSS requirements 6.4.3 and 11.6.1, or a confirmation from the provider (FAQ 1588).
+- **Third-party scripts** are not service providers for SAQ A only if they are "not related to payment processing" and "cannot impact the security of cardholder data" (FAQ 1588).
+
+The PCI Council's FAQs do not mention CAPTCHA scripts. A practical approach is to run the reCAPTCHA check on the step before the card fields load, keep reCAPTCHA out of the card iframe, and list the reCAPTCHA script in the payment page's script inventory. Confirm the approach with the airline's PCI assessor.
+
+Google's docs say reCAPTCHA can be installed on a payment page to help against automated attacks, but they say nothing about PCI DSS.
+
+## 15. Testing and environments
+
+Score keys have no shared test key that always passes. Google's guidance and tools:
+
+- **Separate keys per environment.** "Create a separate key for testing environments", and "use separate keys for development and production, and … only allow localhost on your development site key".
+- **Testing keys with a fixed score.** A key created with a testing score returns that score for every assessment: "all assessments for this key will return this score". With the command-line tool this is `gcloud recaptcha keys create … --integration-type=score --testing-score=0.9`. Testing keys cannot later be turned into normal keys or changed; they can only be deleted.
+- **Two testing keys** (for example 0.9 and 0.1) let automated tests and QA cover both the normal and the low-score paths without depending on real traffic.
+- **Server tests without Google:** replace Google's endpoint with a fake HTTP server in automated tests to cover timeouts, errors and quota responses, which testing keys cannot produce.
+- **New real keys** may return 0.9 with reason `LOW_CONFIDENCE` at first; Google suggests waiting at least 48 hours before acting on their scores.
+- **No bypass switch.** A header or setting that skips the check is a back door if it ever reaches production. Testing keys make one unnecessary.
+
+## 16. Rolling it out
 
 1. **Pick the actions** to protect (section 7) and give each a fixed action name.
 2. **Add the token** to each protected click in the web pages.
@@ -272,7 +343,7 @@ The strongest fix for seat holding is a business rule, not a CAPTCHA: if a booki
 6. **Switch on enforcement** action by action, soft responses first.
 7. **Keep watching** score distributions and complaints; re-tune after app releases and during sales.
 
-## 14. Checklist
+## 17. Checklist
 
 - [ ] Token checked on the server for every protected action; no browser-only checks.
 - [ ] Action and hostname checked, not only the score.
@@ -288,6 +359,12 @@ The strongest fix for seat holding is a business rule, not a CAPTCHA: if a booki
 - [ ] Privacy notice and consent cover reCAPTCHA; badge text if the badge is hidden.
 - [ ] Tier sized for the expected volume; billing enabled if the free allowance is not enough.
 - [ ] CreateAssessment and `enterprise.js` for new work, not legacy `siteverify`.
+- [ ] Customer IP and user agent sent with each assessment; forwarded headers trusted only from known proxies.
+- [ ] A time limit on the token call in the page; a missing token treated as the lowest score.
+- [ ] CSP allows reCAPTCHA (nonce, or Google's source list).
+- [ ] reCAPTCHA kept out of the card iframe; script listed in the payment page inventory; approach confirmed with the PCI assessor.
+- [ ] Each token verified in one place only; one copy of the rules per action.
+- [ ] Separate keys per environment; testing keys with fixed scores for QA; no bypass switch.
 - [ ] Other layers in place: WAF, rate limits, hold limits, one-time codes, monitoring.
 
 ## Sources
@@ -310,5 +387,16 @@ Google's official documentation, read in December 2026.
 | [Release notes](https://docs.cloud.google.com/recaptcha/docs/release-notes) | No deprecation of `siteverify` announced (checked up to the 30 October 2026 entry). |
 | [Key types](https://docs.cloud.google.com/recaptcha/docs/keys) | One integration type per key; score and checkbox keys. |
 | [Policy-based challenge](https://docs.cloud.google.com/recaptcha/docs/instrument-web-pages-policy) | Challenges only below a threshold; needs billing. |
+| [FAQ (Google Cloud)](https://docs.cloud.google.com/recaptcha/docs/faq) | CSP guidance, `www.recaptcha.net`, payment pages, testing keys cannot be changed. |
+| [gcloud recaptcha keys create](https://docs.cloud.google.com/sdk/gcloud/reference/recaptcha/keys/create) | `--testing-score`. |
 
-Not stated in Google's docs, so treat as unverified: WebView support, and the full list of signals reCAPTCHA collects. The airline threats in section 1 and the defence layers in section 12 are general industry practice, not taken from Google's docs.
+Other official sources:
+
+| Page | Used for |
+|---|---|
+| [ASP.NET Core: proxies and load balancers](https://learn.microsoft.com/aspnet/core/host-and-deploy/proxy-load-balancer) | Reading `X-Forwarded-For` only from known proxies; spoofing warning. |
+| [Amazon CloudFront: headers added by CloudFront](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/adding-cloudfront-headers.html) | Viewer address and JA3/JA4 headers. |
+| [PCI SSC FAQ 1438](https://www.pcisecuritystandards.org/faqs/1438) | What counts as the payment page with an iframe. |
+| [PCI SSC FAQ 1588](https://www.pcisecuritystandards.org/faqs/1588) | SAQ A script criterion; third-party scripts. |
+
+Not stated in Google's docs, so treat as unverified: WebView support, the full list of signals reCAPTCHA collects, how to handle a script that fails to load, and anything about PCI DSS. The airline threats in section 1, the defence layers in section 12 and the designs in section 13 are general industry practice, not taken from Google's docs.
