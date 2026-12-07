@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>reCAPTCHA PoC</title>
+    <link rel="stylesheet" href="site.css">
+</head>
+<body>
+    <main>
+        <h1>reCAPTCHA PoC</h1>
+        <p>Each button gets a fresh token for its action, sends it in the <code>X-Recaptcha-Token</code> header, and shows the API's answer. The score and decision are in the API's console log.</p>
+        <p id="script-status">Loading reCAPTCHA…</p>
+
+        <label>
+            <input type="checkbox" id="skip-token">
+            Send without a token (as if the reCAPTCHA script was blocked)
+        </label>
+
+        <div class="actions">
+            <button type="button" data-action="flight_search">Search flights</button>
+            <button type="button" data-action="create_booking">Create draft booking</button>
+            <button type="button" data-action="retrieve_booking">Look up booking</button>
+        </div>
+
+        <h2>Results</h2>
+        <ol id="results" reversed></ol>
+    </main>
+    <script src="app.js"></script>
+</body>
+</html>
