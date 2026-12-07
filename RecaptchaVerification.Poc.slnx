@@ -1,3 +1,5 @@
 <Solution>
+    <Project Path="RecaptchaVerification/RecaptchaVerification.csproj" />
     <Project Path="RecaptchaVerification.Api/RecaptchaVerification.Api.csproj" />
+    <Project Path="RecaptchaVerification.Tests/RecaptchaVerification.Tests.csproj" />
 </Solution>
