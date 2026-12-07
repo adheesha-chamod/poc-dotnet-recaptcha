@@ -1,0 +1,79 @@
+Requests for the local API, as curl commands. Paste them into curl, or import them into Postman or a similar tool.
+
+Start the API first:
+    dotnet run --project RecaptchaVerification.Api
+
+How to get a token for the requests that need one:
+1. Open http://localhost:5000/ in a browser.
+2. Open the browser's developer console and run this, with the action of the request you want to send
+   (flight_search for Search flights, create_booking for Create draft booking, retrieve_booking for Look up booking):
+       await grecaptcha.enterprise.execute((await (await fetch('/v1/recaptcha-config')).json()).siteKey, { action: 'flight_search' })
+3. Put the returned token in place of <token>.
+   A token works only once, only for the action it was made for, and only for 2 minutes.
+
+========================================================================================================================
+Get reCAPTCHA config: Returns the public site key the test page uses to get tokens.
+
+curl --location 'http://localhost:5000/v1/recaptcha-config'
+
+========================================================================================================================
+Search flights: Returns the flights available for a route and date. A low score is only flagged, so the search still succeeds.
+
+curl --location 'http://localhost:5000/v1/offers?origin=LHR&destination=JFK&departureDate=2027-01-15' \
+    --header 'X-Recaptcha-Token: <token>'
+
+========================================================================================================================
+Search flights without a token: Same search with no token. Counts as the lowest score, so it still succeeds, flagged.
+
+curl --location 'http://localhost:5000/v1/offers?origin=LHR&destination=JFK&departureDate=2027-01-15'
+
+========================================================================================================================
+Create draft booking: Holds seats on a flight for a while. A good score gets a 20-minute hold, a low score 5 minutes.
+
+curl --location 'http://localhost:5000/v1/draft-bookings' \
+    --header 'Content-Type: application/json' \
+    --header 'X-Recaptcha-Token: <token>' \
+    --data '{"offerId": "OF-1", "passengers": 1}'
+
+========================================================================================================================
+Create draft booking without a token: Same booking with no token. Succeeds with the short 5-minute hold.
+
+curl --location 'http://localhost:5000/v1/draft-bookings' \
+    --header 'Content-Type: application/json' \
+    --data '{"offerId": "OF-1", "passengers": 1}'
+
+========================================================================================================================
+Look up booking: Finds a booking by its reference and the passenger's last name. A low score is refused with 403.
+
+curl --location 'http://localhost:5000/v1/booking-lookups' \
+    --header 'Content-Type: application/json' \
+    --header 'X-Recaptcha-Token: <token>' \
+    --data '{"bookingReference": "ABC123", "lastName": "Doe"}'
+
+========================================================================================================================
+Look up booking without a token: Same lookup with no token. Refused with 403.
+
+curl --location 'http://localhost:5000/v1/booking-lookups' \
+    --header 'Content-Type: application/json' \
+    --data '{"bookingReference": "ABC123", "lastName": "Doe"}'
+
+========================================================================================================================
+Look up booking with a fake token: Same lookup with a made-up token. Google marks it invalid, so it is refused with 403.
+
+curl --location 'http://localhost:5000/v1/booking-lookups' \
+    --header 'Content-Type: application/json' \
+    --header 'X-Recaptcha-Token: not-a-real-token' \
+    --data '{"bookingReference": "ABC123", "lastName": "Doe"}'
+
+========================================================================================================================
+Look up booking with invalid input: Sends a booking reference that is too long. Refused with 400 before any reCAPTCHA check, so any token value works.
+
+curl --location 'http://localhost:5000/v1/booking-lookups' \
+    --header 'Content-Type: application/json' \
+    --header 'X-Recaptcha-Token: any-value' \
+    --data '{"bookingReference": "TOO-LONG-REF", "lastName": "Doe"}'
+
+========================================================================================================================
+Get API description: Returns the OpenAPI document that describes every endpoint.
+
+curl --location 'http://localhost:5000/openapi/v1.json'
