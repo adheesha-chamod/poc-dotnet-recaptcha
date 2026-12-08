@@ -28,9 +28,12 @@ public sealed class GoogleStub : IDisposable
     {
         var body = new
         {
-            name = $"projects/123/assessments/{token}",
+            name = "projects/123/assessments/b6ac310000000000",
             tokenProperties = new { valid, invalidReason, hostname, action, createTime = "2026-12-07T10:00:00Z" },
             riskAnalysis = new { score, reasons = score < 0.5 ? new[] { "AUTOMATION" } : [] },
+
+            // Google repeats the request's event, including the token.
+            @event = new { token },
         };
 
         var response = Response.Create().WithStatusCode(200).WithBodyAsJson(body);

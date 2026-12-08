@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 namespace RecaptchaVerification.Tests;
@@ -23,7 +24,7 @@ public sealed class RecaptchaClientTests : IDisposable
             BaseAddress = options.BaseAddress,
             Timeout = timeout ?? TimeSpan.FromSeconds(5),
         };
-        return new RecaptchaClient(httpClient, Options.Create(options));
+        return new RecaptchaClient(httpClient, Options.Create(options), NullLogger<RecaptchaClient>.Instance);
     }
 
     private static RecaptchaRequest Request(string token, string? ja4 = null) =>
@@ -153,7 +154,7 @@ public sealed class RecaptchaClientTests : IDisposable
             ProjectId = GoogleStub.ProjectId,
             SiteKey = GoogleStub.SiteKey,
         };
-        var client = new RecaptchaClient(new HttpClient { BaseAddress = new Uri(url) }, Options.Create(options));
+        var client = new RecaptchaClient(new HttpClient { BaseAddress = new Uri(url) }, Options.Create(options), NullLogger<RecaptchaClient>.Instance);
 
         await Assert.ThrowsAsync<RecaptchaUnavailableException>(
             () => client.CreateAssessmentAsync(Request("token"), TestContext.Current.CancellationToken));

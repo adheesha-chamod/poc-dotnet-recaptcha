@@ -1,6 +1,9 @@
 using System.Net.Http.Json;
+using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace RecaptchaVerification;
@@ -9,11 +12,21 @@ namespace RecaptchaVerification;
 /// <remarks>
 /// There are no retries: a token can be assessed only once, so a retry would fail as a duplicate.
 /// </remarks>
-public sealed class RecaptchaClient(HttpClient httpClient, IOptions<RecaptchaOptions> options)
+public sealed class RecaptchaClient(
+    HttpClient httpClient, IOptions<RecaptchaOptions> options, ILogger<RecaptchaClient> logger)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+
+    // PoC only: remove in production, with LogRequest, LogResponse, Indent and ShortenToken.
+    private static readonly JsonSerializerOptions IndentedJson = new(JsonOptions)
+    {
+        WriteIndented = true,
+
+        // Shows text as sent, instead of escaping characters such as + in user agents.
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
     /// <exception cref="RecaptchaUnavailableException">Google could not be reached or did not return a usable answer.</exception>
@@ -37,6 +50,9 @@ public sealed class RecaptchaClient(HttpClient httpClient, IOptions<RecaptchaOpt
         // The header keeps the key out of URLs, which proxies and HTTP client logs record.
         message.Headers.Add("x-goog-api-key", settings.ApiKey);
 
+        // PoC only: remove in production. Logs the token and the customer's IP address and user agent.
+        LogRequest(message, body);
+
         HttpResponseMessage response;
         try
         {
@@ -53,6 +69,11 @@ public sealed class RecaptchaClient(HttpClient httpClient, IOptions<RecaptchaOpt
 
         using (response)
         {
+            var json = await response.Content.ReadAsStringAsync(cancellationToken);
+
+            // PoC only: remove in production. Google's answer repeats the token, IP address and user agent.
+            LogResponse(response, json);
+
             if (!response.IsSuccessStatusCode)
             {
                 var status = (int)response.StatusCode;
@@ -70,7 +91,7 @@ public sealed class RecaptchaClient(HttpClient httpClient, IOptions<RecaptchaOpt
             AssessmentResponse? assessment;
             try
             {
-                assessment = await response.Content.ReadFromJsonAsync<AssessmentResponse>(JsonOptions, cancellationToken);
+                assessment = JsonSerializer.Deserialize<AssessmentResponse>(json, JsonOptions);
             }
             catch (JsonException ex)
             {
@@ -91,6 +112,44 @@ public sealed class RecaptchaClient(HttpClient httpClient, IOptions<RecaptchaOpt
                 assessment.RiskAnalysis?.Reasons ?? []);
         }
     }
+
+    private void LogRequest(HttpRequestMessage message, CreateAssessmentBody body)
+    {
+        var newLine = Environment.NewLine;
+        var shown = body with { Event = body.Event with { Token = ShortenToken(body.Event.Token) } };
+        logger.LogInformation(
+            "{GoogleRequest}",
+            $"{message.Method} {new Uri(httpClient.BaseAddress!, message.RequestUri!)}{newLine}{newLine}"
+                + $"headers:{newLine}x-goog-api-key: ***{newLine}{newLine}"
+                + $"payload:{newLine}{JsonSerializer.Serialize(shown, IndentedJson)}");
+    }
+
+    private void LogResponse(HttpResponseMessage response, string json) =>
+        logger.LogInformation(
+            "{GoogleResponse}",
+            $"{(int)response.StatusCode} {response.ReasonPhrase}{Environment.NewLine}{Indent(json)}".TrimEnd());
+
+    // Indents the JSON and shortens the token Google repeats back. Leaves a body that isn't JSON,
+    // such as an HTML error page, as it is.
+    private static string Indent(string json)
+    {
+        try
+        {
+            var node = JsonNode.Parse(json);
+            if (node?["event"]?["token"] is JsonValue token && token.TryGetValue<string>(out var value))
+            {
+                node["event"]!["token"] = ShortenToken(value);
+            }
+
+            return node?.ToJsonString(IndentedJson) ?? json;
+        }
+        catch (JsonException)
+        {
+            return json;
+        }
+    }
+
+    private static string ShortenToken(string token) => token.Length <= 10 ? token : $"{token[..10]}...";
 
     private sealed record CreateAssessmentBody(AssessmentEvent Event);
 

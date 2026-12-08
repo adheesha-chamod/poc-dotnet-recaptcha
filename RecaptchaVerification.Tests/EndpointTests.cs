@@ -4,6 +4,8 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using RecaptchaVerification.Api;
 using RecaptchaVerification.Api.Controllers;
 using RecaptchaVerification.Api.Models;
@@ -16,6 +18,7 @@ public sealed class EndpointTests : IDisposable
     private const string SearchUrl = "/v1/offers?origin=LHR&destination=JFK&departureDate=2027-01-15";
 
     private readonly GoogleStub google = new();
+    private readonly LogCollector logs = new();
     private readonly List<IDisposable> disposables = [];
 
     public void Dispose()
@@ -30,7 +33,7 @@ public sealed class EndpointTests : IDisposable
 
     private HttpClient CreateClient(string mode = "Enforce")
     {
-        var factory = new ApiFactory(new Dictionary<string, string?>
+        var factory = new ApiFactory(logs, new Dictionary<string, string?>
         {
             ["Recaptcha:ApiKey"] = GoogleStub.ApiKey,
             ["Recaptcha:ProjectId"] = GoogleStub.ProjectId,
@@ -283,6 +286,44 @@ public sealed class EndpointTests : IDisposable
         Assert.Empty(google.Server.LogEntries);
     }
 
+    [Fact]
+    public async Task Logs_the_google_request_and_response_as_separate_entries()
+    {
+        google.Assessment("logged-token-value", 0.1, "create_booking");
+
+        await CreateClient().SendAsync(CreateDraft("logged-token-value"), Cancel);
+
+        var request = Assert.Single(logs.Messages, message => message.StartsWith("POST "));
+        Assert.StartsWith($"POST {google.Url}{GoogleStub.AssessmentsPath}", request);
+        Assert.Matches(@"headers:?
+x-goog-api-key: \*\*\*?
+?
+payload:?
+\{", request);
+        Assert.DoesNotContain("Content-Type", request);
+        Assert.Contains("\"token\": \"logged-tok...\"", request);
+        Assert.Contains("\"expectedAction\": \"create_booking\"", request);
+
+        var response = Assert.Single(logs.Messages, message => message.StartsWith("200 "));
+        Assert.Contains("\"token\": \"logged-tok...\"", response);
+        Assert.Contains("\"score\": 0.1", response);
+
+        Assert.Contains("reCAPTCHA create_booking: LowScore, Flag (enforced)", logs.Messages);
+        Assert.DoesNotContain(logs.Messages, message => message.Contains("logged-token-value"));
+        Assert.DoesNotContain(logs.Messages, message => message.Contains(GoogleStub.ApiKey));
+    }
+
+    [Fact]
+    public async Task Logs_the_status_and_body_of_an_error_from_google()
+    {
+        google.Error("token", 429);
+
+        await CreateClient().SendAsync(Search("token"), Cancel);
+
+        var response = Assert.Single(logs.Messages, message => message.StartsWith("429 "));
+        Assert.Contains("\"code\": 429", response);
+    }
+
     private static void AssertHold(DraftBooking? draft, TimeSpan expectedHold)
     {
         Assert.NotNull(draft);
@@ -290,13 +331,14 @@ public sealed class EndpointTests : IDisposable
         Assert.InRange(remaining, expectedHold - TimeSpan.FromMinutes(1), expectedHold);
     }
 
-    private sealed class ApiFactory(Dictionary<string, string?> settings) : WebApplicationFactory<Program>
+    private sealed class ApiFactory(LogCollector logs, Dictionary<string, string?> settings) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             // Not Development, so the developer's user-secrets aren't loaded.
             builder.UseEnvironment("Testing");
             builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(settings));
+            builder.ConfigureServices(services => services.AddSingleton<ILoggerProvider>(logs));
         }
     }
 }

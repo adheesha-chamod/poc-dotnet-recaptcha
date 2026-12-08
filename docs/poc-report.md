@@ -12,7 +12,7 @@
 
 **Question.** Can our API use Google reCAPTCHA to spot likely bots on the airline website and deal with them, without blocking or interrupting real customers?
 
-**Answer.** Yes. The PoC was tested against Google's live service with three keys, and 62 automated tests cover the rules and failure cases.
+**Answer.** Yes. The PoC was tested against Google's live service with three keys, and 64 automated tests cover the rules and failure cases.
 
 Key findings:
 - The API can check each protected request with Google and get a score from 0.0 (likely a bot) to 1.0 (likely a person).
@@ -129,7 +129,7 @@ The results against these criteria are in section 8.
 
 **How it was tested**
 - **Live:** the API ran on a developer machine in Enforce mode. The test page sent real tokens with each key, and also requests without a token. Results were read from the API's responses and logs.
-- **Automated:** 62 tests. A stand-in for Google produces the failures that can't be triggered on demand: errors, timeouts, quota refusals and broken answers.
+- **Automated:** 64 tests. A stand-in for Google produces the failures that can't be triggered on demand: errors, timeouts, quota refusals and broken answers.
 - **Security review:** the code was reviewed for ways a bot could get better treatment than a real customer. One gap was found: a made-up token that Google refused was treated like a Google outage, so it went through unflagged. It was fixed so that such a token is treated like a missing one, and tests were added.
 
 **Not tested:** a real Google outage, the mobile app, and production traffic with real scores.
@@ -201,7 +201,7 @@ reCAPTCHA gives a signal; the softer responses do the protecting. On search and 
 
 ### Logs and settings
 
-- **Logs:** for each protected request the API logs the action, the outcome, the decision, the score and Google's reasons. Never the token or the key. The channel (website or web page inside the app) is not recorded yet.
+- **Logs:** for each protected request the API logs the action, the outcome and the decision. To make the PoC easy to inspect, it also logs every request to Google and Google's response in full, including the start of the token and the customer's IP address and browser details. Only the API key is hidden. This logging is for the PoC only and must be removed before production. The channel (website or web page inside the app) is not recorded yet.
 - **Settings:** the mode, thresholds and responses are settings, not code. The API reads them at startup and won't start with a bad one, so switching an action back to Monitor is a settings change and a restart.
 - **Customer IP:** the API sends Google the customer's IP address. Behind a load balancer or gateway, the API must be told which proxies to trust for the forwarded address. Otherwise it sends the proxy's address, or one a bot made up.
 
@@ -249,7 +249,7 @@ A made-up token was also sent live. Google reported it as invalid, and the API r
 
 ### Automated tests
 
-All 62 tests pass. They cover:
+All 64 tests pass. They cover:
 - every policy outcome
 - fake tokens, tokens made for another action or website, missing tokens, and made-up tokens that Google refuses or that are too long
 - Google being slow, returning errors, refusing over quota, or sending a broken answer
@@ -265,9 +265,9 @@ All 62 tests pass. They cover:
 | 2 | Per-action handling of suspicious requests | Met | Live test with the 0.1 key: search flagged, booking given the short hold, lookup refused |
 | 3 | Fake, wrong-action and wrong-site tokens refused | Met | Live test for a made-up token. Automated tests for the rest. |
 | 4 | No blocking when the script or Google fails, except on lookup | Met | Live test without a token. Automated tests for Google errors, timeouts and quota refusals; a real outage was not tested. |
-| 5 | No secrets in code, repository, responses or logs | Met | Secrets stored outside the repository. The API key is sent in a header. Responses and logs show no token or key. |
+| 5 | No secrets in code, repository, responses or logs | Met | Secrets stored outside the repository. The API key is sent in a header. Responses show no token or key, and logs hide the key. |
 | 6 | Works locally against Google's live service | Met | Live test above |
-| 7 | Automated tests for rules and failures | Met | 62 of 62 tests pass |
+| 7 | Automated tests for rules and failures | Met | 64 of 64 tests pass |
 
 ## 9. Pros and cons
 
@@ -358,7 +358,7 @@ Adopt the approach. Next steps:
 3. Estimate the monthly and peak check volume per action, and set up billing to match.
 4. Agree the list of protected actions and their names between the web and API teams.
 5. Create keys, separate for each environment, and keep the API key in the platform's secret store.
-6. Integrate the verification component into the real API, record the channel with each score, and add the script to every page of the web app. Set up alerts for fail-open warnings. Go live in monitor mode.
+6. Integrate the verification component into the real API without the PoC's logging of Google's requests and responses, record the channel with each score, and add the script to every page of the web app. Set up alerts for fail-open warnings. Go live in monitor mode.
 7. Leave out the first week of scores, collect at least two more weeks including a busy period, then set the thresholds (section 12).
 8. Build the softer responses for each flagged action, such as rate limits and caps on unpaid holds.
 9. Agree for each action the refusal rate and sales conversion that would trigger a switch back to Monitor.
