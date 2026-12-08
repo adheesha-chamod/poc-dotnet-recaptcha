@@ -93,17 +93,42 @@ sequenceDiagram
     participant G as Google reCAPTCHA
     participant S as Airline server
 
+    autonumber
     P->>G: load reCAPTCHA script with the site key
     Note over P,G: the script observes the interaction in the background
     C->>P: clicks "Continue to payment"
     P->>G: execute, action "create_booking"
-    G-->>P: token (valid 2 minutes, usable once)
-    P->>S: create booking request + token
-    S->>G: verify token (secret or API key)
-    G-->>S: valid, action, hostname, score
-    S->>S: apply the policy for "create_booking"
-    S-->>P: booking created (or a softer path)
+    alt token received
+        G-->>P: token (valid 2 minutes, usable once)
+        P->>S: create booking request + token
+        S->>G: verify token (secret or API key)
+        alt Google answers
+            G-->>S: valid, action, hostname, score
+            alt token invalid, made for another action, or from another site
+                S-->>P: request refused, no reason given
+            else score below the action's threshold
+                S->>S: apply the low-score response for "create_booking"
+                S-->>P: booking created on a softer path, or refused
+            else score at or above the threshold
+                S-->>P: booking created
+            end
+        else Google slow, failing or over quota
+            S->>S: apply the action's fail-open or fail-closed rule
+            S-->>P: booking created, or "please try again"
+        end
+    else script blocked, failed to load or timed out
+        P->>S: create booking request without a token
+        S->>S: treat the missing token as the lowest score
+        S-->>P: booking created on a softer path, or refused
+    end
 ```
+
+Steps 1–7 and 11 are the normal path. The other branches show what happens when a check fails:
+
+- **The token is not genuine (step 8).** The server refuses the request, whatever the score, and doesn't say why.
+- **The score is low (steps 9–10).** The server applies the action's low-score response: allow, a softer path, or refuse.
+- **Google is unreachable (steps 12–13).** The action's rule decides whether the request goes through.
+- **The page has no token (steps 14–16).** The request still reaches the server, which treats it as the lowest score instead of failing it.
 
 Rules from Google's docs:
 
