@@ -103,13 +103,11 @@ internal sealed class RecaptchaFilter(
         var level = result.Outcome == RecaptchaOutcome.Passed ? LogLevel.Information : LogLevel.Warning;
         logger.Log(
             level,
-            "reCAPTCHA {Action}: outcome {Outcome}, decision {Decision}, enforced {Enforced}, score {Score}, reasons {Reasons}",
+            "reCAPTCHA {Action}: {Outcome}, {Decision} ({Mode})",
             result.Action,
             result.Outcome,
             result.Decision,
-            result.Enforced,
-            result.Score,
-            result.Reasons);
+            result.Enforced ? "enforced" : "monitor only");
     }
 
     // The response never says why, so a bot can't learn which check it failed.
